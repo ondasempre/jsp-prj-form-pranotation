@@ -1,0 +1,130 @@
+<%--
+  comune.jspf - funzioni condivise incluse staticamente nelle pagine JSP.
+  ATTENZIONE: qui NON si dichiarano contentType/pageEncoding (lo fa la pagina che include).
+--%>
+<%@ page import="java.util.*" %>
+<%@ page import="java.io.*" %>
+<%@ page import="java.nio.charset.StandardCharsets" %>
+<%@ page import="java.nio.file.*" %>
+<%@ page import="java.time.*" %>
+<%@ page import="java.time.format.DateTimeFormatter" %>
+<%!
+    /* Colonne del "database" CSV, nell'ordine in cui vengono scritte. */
+    static final String[] COLONNE = {
+        "codice", "dataOra", "nome", "cognome", "email",
+        "telefono", "modello", "showroom", "privacy", "marketing", "profilazione"
+    };
+
+    /* Modelli e showroom disponibili: usati sia dal form sia dalla validazione. */
+    static final String[] MODELLI  = { "Volteria Sirocco", "Volteria Aria", "Volteria Duna GT" };
+    static final String[] SHOWROOM = { "Milano Portello", "Roma Ostiense", "Torino Lingotto",
+                                       "Bologna Fiera", "Napoli Centro Direzionale" };
+
+    /* Escape HTML: da usare SEMPRE quando si stampa un valore inserito dall'utente. */
+    static String esc(String s) {
+        if (s == null) return "";
+        StringBuilder sb = new StringBuilder(s.length() + 16);
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '<':  sb.append("&lt;");   break;
+                case '>':  sb.append("&gt;");   break;
+                case '&':  sb.append("&amp;");  break;
+                case '"':  sb.append("&quot;"); break;
+                case '\'': sb.append("&#39;");  break;
+                default:   sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    /* Null-safe + trim. */
+    static String nz(String s) {
+        return (s == null) ? "" : s.trim();
+    }
+
+    static boolean contiene(String[] valori, String v) {
+        for (String x : valori) if (x.equals(v)) return true;
+        return false;
+    }
+
+    /* Percorso del file dati. Sta fuori dalla webapp cosi' non viene perso a ogni ridistribuzione. */
+    static Path fileDati() throws IOException {
+        String base = System.getProperty("catalina.base");
+        if (base == null || base.trim().isEmpty()) base = System.getProperty("java.io.tmpdir");
+        Path dir = Paths.get(base, "volteria-data");
+        Files.createDirectories(dir);
+        return dir.resolve("prenotazioni.csv");
+    }
+
+    static String csvEsc(String s) {
+        if (s == null) s = "";
+        return "\"" + s.replace("\"", "\"\"") + "\"";
+    }
+
+    /* Scrive una riga in fondo al CSV, creando l'intestazione la prima volta. */
+    static void salvaRiga(Map<String, String> rec) throws IOException {
+        Path f = fileDati();
+        boolean nuovo = !Files.exists(f);
+        StringBuilder sb = new StringBuilder();
+        if (nuovo) {
+            sb.append('\uFEFF'); // BOM: fa aprire correttamente gli accenti a Excel
+            for (int i = 0; i < COLONNE.length; i++) {
+                if (i > 0) sb.append(';');
+                sb.append(csvEsc(COLONNE[i]));
+            }
+            sb.append("\r\n");
+        }
+        for (int i = 0; i < COLONNE.length; i++) {
+            if (i > 0) sb.append(';');
+            sb.append(csvEsc(rec.get(COLONNE[i])));
+        }
+        sb.append("\r\n");
+        try (Writer w = new OutputStreamWriter(
+                 Files.newOutputStream(f, StandardOpenOption.CREATE, StandardOpenOption.APPEND),
+                 StandardCharsets.UTF_8)) {
+            w.write(sb.toString());
+        }
+    }
+
+    static List<String> csvSplit(String riga) {
+        List<String> out = new ArrayList<String>();
+        StringBuilder cur = new StringBuilder();
+        boolean apici = false;
+        for (int i = 0; i < riga.length(); i++) {
+            char c = riga.charAt(i);
+            if (apici) {
+                if (c == '"') {
+                    if (i + 1 < riga.length() && riga.charAt(i + 1) == '"') { cur.append('"'); i++; }
+                    else apici = false;
+                } else cur.append(c);
+            } else {
+                if (c == '"') apici = true;
+                else if (c == ';') { out.add(cur.toString()); cur.setLength(0); }
+                else cur.append(c);
+            }
+        }
+        out.add(cur.toString());
+        return out;
+    }
+
+    /* Rilegge tutte le prenotazioni dal CSV, dalla piu' recente alla piu' vecchia. */
+    static List<Map<String, String>> leggiTutte() throws IOException {
+        List<Map<String, String>> out = new ArrayList<Map<String, String>>();
+        Path f = fileDati();
+        if (!Files.exists(f)) return out;
+        List<String> righe = Files.readAllLines(f, StandardCharsets.UTF_8);
+        for (int i = 1; i < righe.size(); i++) { // salta l'intestazione
+            String riga = righe.get(i);
+            if (riga == null || riga.trim().isEmpty()) continue;
+            List<String> celle = csvSplit(riga);
+            Map<String, String> rec = new LinkedHashMap<String, String>();
+            for (int c = 0; c < COLONNE.length; c++) {
+                rec.put(COLONNE[c], c < celle.size() ? celle.get(c) : "");
+            }
+            out.add(rec);
+        }
+        Collections.reverse(out);
+        return out;
+    }
+%>
